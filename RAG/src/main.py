@@ -47,9 +47,7 @@ def read_pdf(pdf_path):
     text = ""
 
     for page in reader.pages:
-
         page_text = page.extract_text() or ""
-
         text += page_text + "\n"
 
     if not text.strip():
@@ -261,7 +259,6 @@ def main():
         )
 
         print("\nKnowledge base is ready!")
-
         print("\nAsk questions about your PDF.")
         print("Type 'exit' to stop.")
 
@@ -270,15 +267,11 @@ def main():
             question = input("\nYour question: ").strip()
 
             if question.lower() == "exit":
-
                 print("RAG system stopped.")
-
                 break
 
             if not question:
-
                 print("Please enter a question.")
-
                 continue
 
             ask_question(
@@ -290,11 +283,9 @@ def main():
             print("\n" + "-" * 50)
 
     except FileNotFoundError:
-
         print(f"PDF file not found: {PDF_PATH}")
 
     except Exception as error:
-
         print("Error:", error)
 
 
