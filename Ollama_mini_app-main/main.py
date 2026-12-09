@@ -1,54 +1,96 @@
-
 import ollama
 import numpy as np
+import re
 
-# -----------------------------------
 # 1. MODEL CONFIGURATION
-# -----------------------------------
 
 language_model = "hf.co/bartowski/Llama-3.2-1B-Instruct-GGUF"
-
 embedding_model = "hf.co/CompendiumLabs/bge-base-en-v1.5-gguf"
 
-
-# -----------------------------------
 # 2. LOAD KNOWLEDGE BASE
-# -----------------------------------
 
 def load_knowledge_base():
 
     with open("knowledge_base.txt", "r", encoding="utf-8") as file:
         text = file.read()
 
+    if not text.strip():
+        raise ValueError("knowledge_base.txt is empty.")
+
     print("Knowledge base loaded successfully!")
 
     return text
 
+# 3. SPLIT TEXT INTO MEANINGFUL CHUNKS
 
-# -----------------------------------
-# 3. SPLIT TEXT INTO CHUNKS
-# -----------------------------------
+def split_text(text, chunk_size=220, overlap=40):
 
-def split_text(text, chunk_size=500):
-
-    words = text.split()
+    # Split the text using paragraph boundaries
+    paragraphs = re.split(r"\n\s*\n", text.strip())
 
     chunks = []
+    current_chunk = []
+    current_word_count = 0
 
-    for i in range(0, len(words), chunk_size):
+    for paragraph in paragraphs:
 
-        chunk = " ".join(words[i:i + chunk_size])
+        paragraph = paragraph.strip()
 
-        chunks.append(chunk)
+        if not paragraph:
+            continue
 
-    print(f"Created {len(chunks)} text chunks.")
+        words = paragraph.split()
+
+        # Handle paragraphs that are too large
+        if len(words) > chunk_size:
+
+            if current_chunk:
+                chunks.append("\n\n".join(current_chunk))
+                current_chunk = []
+                current_word_count = 0
+
+            start = 0
+
+            while start < len(words):
+
+                end = start + chunk_size
+
+                chunk = " ".join(words[start:end])
+                chunks.append(chunk)
+
+                if end >= len(words):
+                    break
+
+                start = end - overlap
+
+            continue
+
+        # Add paragraph if it fits
+        if current_word_count + len(words) <= chunk_size:
+
+            current_chunk.append(paragraph)
+            current_word_count += len(words)
+
+        else:
+
+            # Save the previous chunk
+            if current_chunk:
+                chunks.append("\n\n".join(current_chunk))
+
+            # Start a new chunk with the current paragraph
+            current_chunk = [paragraph]
+            current_word_count = len(words)
+
+    # Save the final chunk
+    if current_chunk:
+        chunks.append("\n\n".join(current_chunk))
+
+    print(f"Created {len(chunks)} meaningful chunks.")
 
     return chunks
 
 
-# -----------------------------------
 # 4. GENERATE EMBEDDINGS
-# -----------------------------------
 
 def get_embedding(text):
 
@@ -60,9 +102,7 @@ def get_embedding(text):
     return response["embeddings"][0]
 
 
-# -----------------------------------
-# 5. STORE CHUNKS AND EMBEDDINGS
-# -----------------------------------
+# 5. CREATE VECTOR DATABASE
 
 def create_vector_database(chunks):
 
@@ -86,9 +126,7 @@ def create_vector_database(chunks):
     return vector_database
 
 
-# -----------------------------------
 # 6. COSINE SIMILARITY
-# -----------------------------------
 
 def cosine_similarity(vec1, vec2):
 
@@ -103,14 +141,12 @@ def cosine_similarity(vec1, vec2):
     if norm1 == 0 or norm2 == 0:
         return 0.0
 
-    return dot_product / (norm1 * norm2)
+    return float(dot_product / (norm1 * norm2))
 
 
-# -----------------------------------
 # 7. RETRIEVE RELEVANT CHUNKS
-# -----------------------------------
 
-def retrieve_relevant_chunks(question, vector_database, top_k=3):
+def retrieve_relevant_chunks(question, vector_database, top_k=4):
 
     question_embedding = get_embedding(question)
 
@@ -134,48 +170,48 @@ def retrieve_relevant_chunks(question, vector_database, top_k=3):
         reverse=True
     )
 
-    # Select top relevant chunks
-    relevant_chunks = similarities[:top_k]
-
-    return relevant_chunks
+    return similarities[:top_k]
 
 
-# -----------------------------------
 # 8. GENERATE ANSWER USING LLAMA
-# -----------------------------------
 
 def generate_answer(question, relevant_chunks):
 
+    if not relevant_chunks:
+        return "The knowledge base does not contain enough information."
+
     context = "\n\n".join(
-        [item["text"] for item in relevant_chunks]
+        item["text"] for item in relevant_chunks
     )
 
     prompt = f"""
 You are a Wildlife and Nature question-answering assistant.
 
-IMPORTANT RULES:
+Your task is to answer the user's question using the CONTEXT only.
 
-1. Answer the question using ONLY the provided context.
-2. Do not use your own external knowledge.
-3. Do not invent examples, definitions, or explanations.
-4. Do not change the meaning of the context.
-5. If the answer is available in the context,
-   provide that answer directly.
-6. If the answer is not available in the context,
-   respond with:
+STRICT RULES:
+
+1. Use only facts explicitly available in the context.
+2. Do not use outside knowledge or your own assumptions.
+3. Do not invent facts, examples, definitions, or explanations.
+4. Do not add information that is not supported by the context.
+5. If the context contains the answer, explain it clearly and accurately.
+6. If the context does not contain the answer, reply exactly:
    "The knowledge base does not contain enough information."
-7. Never provide contradictory statements.
+7. Do not contradict the context.
+8. Keep the answer focused on the question.
+9. Use simple English.
+10. Do not mention the context, chunks, embeddings, or retrieval process.
 
-Write the answer in simple English.
-
-Context:
+CONTEXT:
 {context}
 
-Question:
+QUESTION:
 {question}
 
-Answer:
+FINAL ANSWER:
 """
+
     response = ollama.chat(
         model=language_model,
         messages=[
@@ -183,79 +219,26 @@ Answer:
                 "role": "user",
                 "content": prompt
             }
-        ]
+        ],
+        options={
+            "temperature": 0.0,
+            "num_predict": 250
+        }
     )
 
-    return response["message"]["content"]
+    return response["message"]["content"].strip()
 
 
-# -----------------------------------
-# 9. MAIN PROGRAM
-# -----------------------------------
+# 9. INITIALIZE RAG SYSTEM
 
-def main():
+def initialize_rag():
 
-    print("=" * 55)
-    print("       WILDLIFE & NATURE RAG ASSISTANT")
-    print("=" * 55)
-
-    # Load knowledge base
     text = load_knowledge_base()
 
-    # Split into chunks
     chunks = split_text(text)
 
-    # Create vector database
     vector_database = create_vector_database(chunks)
 
-    print("\nRAG Assistant is ready!")
+    print("\nRAG system initialized successfully!")
 
-    print("\nAsk questions about Wildlife and Nature.")
-    print("Type 'exit' to stop the application.")
-
-    # User interaction loop
-    while True:
-
-        question = input("\nYou: ").strip()
-
-        if question.lower() in ["exit", "quit", "bye"]:
-            print("\nThank you for using Wildlife RAG Assistant!")
-            break
-
-        if not question:
-            print("Please enter a question.")
-            continue
-
-        # Retrieve relevant chunks
-        relevant_chunks = retrieve_relevant_chunks(
-            question,
-            vector_database
-        )
-
-        # Display retrieved information
-        print("\n--- Retrieved Context ---")
-
-        for i, item in enumerate(relevant_chunks):
-
-            print(f"\nChunk {i + 1}")
-            print(f"Similarity Score: {item['score']:.4f}")
-            print(item["text"])
-
-        # Generate final answer
-        print("\n--- Generated Answer ---")
-
-        answer = generate_answer(
-            question,
-            relevant_chunks
-        )
-
-        print("\nAssistant:", answer)
-
-
-# -----------------------------------
-# 10. EXECUTION
-# -----------------------------------
-
-if __name__ == "__main__":
-
-    main()
+    return vector_database
