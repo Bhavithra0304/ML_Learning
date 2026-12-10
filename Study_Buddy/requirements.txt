@@ -1,0 +1,9 @@
+ollama
+matplotlib
+diffusers
+transformers
+accelerate
+torch
+pillow
+ipywidgets
+jupyter
